@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Project Kill Bill",
-  "short_name": "Kill Bill",
+  "name": "KillBill",
+  "short_name": "KillBill",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -33,12 +33,16 @@
       const link = doc.createElement("link");
       link.rel = rel;
       link.href = new URL(file, assets).href;
-      if (rel === "manifest") link.crossOrigin = "use-credentials";
+      if (rel === "manifest") {
+        link.crossOrigin = "use-credentials";
+        link.href += "?v=2";
+      }
       doc.head.append(link);
     }
     oldLinks.forEach(link => link.remove());
     for (const [name, content] of [
-      ["apple-mobile-web-app-title", "Kill Bill"],
+      ["application-name", "KillBill"],
+      ["apple-mobile-web-app-title", "KillBill"],
       ["apple-mobile-web-app-capable", "yes"]
     ]) {
       const meta = doc.head.querySelector(`meta[name="${name}"]`) || doc.createElement("meta");
@@ -46,7 +50,7 @@
       meta.content = content;
       doc.head.append(meta);
     }
-    doc.title = "Project Kill Bill";
+    doc.title = "KillBill";
   } catch (error) {
     console.warn("Kill Bill install branding unavailable", error.name);
   }

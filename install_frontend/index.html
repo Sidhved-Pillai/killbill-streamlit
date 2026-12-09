@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#b20a2e">
+  <meta name="apple-mobile-web-app-title" content="Kill Bill">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Install Kill Bill</title>
+  <link rel="manifest" href="./manifest.json" crossorigin="use-credentials">
+  <link rel="icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+  <style>
+    body { margin: 0; color: #17121a; background: #fff; font: 1rem/1.55 system-ui, sans-serif; }
+    main { max-width: 32rem; margin: 6vh auto; padding: 1.5rem; }
+    img { width: 7rem; height: 7rem; }
+    a, button { font: inherit; display: inline-block; padding: .65rem 1rem; margin: .25rem .25rem .25rem 0;
+      border: 1px solid #b20a2e; border-radius: .6rem; background: #b20a2e; color: white; text-decoration: none; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="./icon-192.png" alt="" width="112" height="112">
+    <h1>Project Kill Bill</h1>
+    <p>Install from this page to add the Kill Bill icon to your device.</p>
+    <button id="install" hidden>Install Kill Bill</button>
+    <a href="https://killbill-app.streamlit.app/">Open Kill Bill</a>
+    <ul>
+      <li>Safari on Mac — File → Add to Dock.</li>
+      <li>Safari on iPhone or iPad — Share → Add to Home Screen. Enable Open as Web App if offered.</li>
+      <li>Chrome on desktop or Android — use Install Kill Bill above when available, or open Chrome’s menu and look for Install or Add to Home screen.</li>
+    </ul>
+  </main>
+  <script>
+    const button = document.getElementById('install');
+    let installPrompt;
+    window.addEventListener('beforeinstallprompt', event => {
+      event.preventDefault();
+      installPrompt = event;
+      button.hidden = false;
+    });
+    button.addEventListener('click', async () => {
+      button.hidden = true;
+      if (installPrompt) await installPrompt.prompt();
+      installPrompt = null;
+    });
+    window.addEventListener('appinstalled', () => { button.hidden = true; });
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./service-worker.js').catch(console.warn);
+    }
+  </script>
+</body>
+</html>

@@ -22,6 +22,7 @@ from customer_master import (
     load_customer_master,
 )
 from excel_export import build_excel_workbook, excel_export_filename
+from killbill_install import register_installer
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
 # local module in the worker. Refresh it before importing newly added APIs.
@@ -1334,6 +1335,7 @@ st.set_page_config(
     layout="wide",
 )
 
+register_installer()
 st.markdown(PREMIUM_CSS, unsafe_allow_html=True)
 
 st.markdown(

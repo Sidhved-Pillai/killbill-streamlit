@@ -1,9 +1,9 @@
 {
-  "id": "/",
+  "id": "./",
   "name": "KillBill",
   "short_name": "KillBill",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#b20a2e",

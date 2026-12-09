@@ -8,6 +8,18 @@
       catch (_) { break; }
     }
     const doc = host.document;
+    if (doc.documentElement.dataset.killbillWorkspace === "true") return;
+    if (host === host.top && host.location.hostname === "killbill-app.streamlit.app" &&
+        host.location.pathname === "/") {
+      const workspace = new URL("index.html", assets);
+      workspace.search = host.location.search;
+      workspace.hash = host.location.hash;
+      const redirect = doc.createElement("script");
+      redirect.textContent = `window.location.replace(${JSON.stringify(workspace.href)});`;
+      doc.head.append(redirect);
+      redirect.remove();
+      return;
+    }
     if (doc.head.dataset.killbillInstall) return;
     doc.head.dataset.killbillInstall = "true";
     const oldLinks = doc.head.querySelectorAll(

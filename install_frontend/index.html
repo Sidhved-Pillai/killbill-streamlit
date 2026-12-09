@@ -1,7 +1,36 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-killbill-workspace="true">
+<head>
 <meta charset="utf-8">
-<meta http-equiv="refresh" content="0; url=/">
-<title>Kill Bill</title>
-<a href="/">Continue to Kill Bill</a>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KillBill</title>
+<meta name="application-name" content="KillBill">
+<meta name="apple-mobile-web-app-title" content="KillBill">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="icon" href="./icon-192.png">
+<link rel="manifest" href="./manifest.json?v=3" crossorigin="use-credentials">
+<style>
+html, body { margin: 0; height: 100%; background: #f8f9fa; }
+iframe { display: block; width: 100%; height: 100%; border: 0; }
+button { position: fixed; bottom: 1rem; left: 1rem; padding: .65rem 1rem;
+  border: 0; border-radius: .6rem; background: #b20a2e; color: white; cursor: pointer; }
+</style>
+</head>
+<body>
+<iframe title="KillBill workspace" src="../../?embed=true" allow="clipboard-write; fullscreen"></iframe>
+<button id="install" hidden>Install now</button>
+<script>
+const button = document.getElementById("install");
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  button.hidden = false;
+  button.onclick = async () => {
+    button.hidden = true;
+    await event.prompt();
+  };
+});
+window.addEventListener("appinstalled", () => { button.hidden = true; });
+</script>
+</body>
 </html>

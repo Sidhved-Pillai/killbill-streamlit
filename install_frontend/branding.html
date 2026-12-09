@@ -1,0 +1,54 @@
+<script>
+(() => {
+  try {
+    let host = window.parent;
+    const assets = new URL("component/killbill_install.install/", host.location.href);
+    while (host.parent !== host) {
+      try { void host.parent.document.head; host = host.parent; }
+      catch (_) { break; }
+    }
+    const doc = host.document;
+    if (doc.head.dataset.killbillInstall) return;
+    doc.head.dataset.killbillInstall = "true";
+    const oldLinks = doc.head.querySelectorAll(
+      'link[rel="manifest"],link[rel="apple-touch-icon"],link[rel~="icon"]'
+    );
+    const install = doc.createElement("button");
+    install.textContent = "Install now";
+    install.style.cssText = "position:fixed;bottom:1rem;left:1rem;z-index:10000;" +
+      "border:0;border-radius:.6rem;padding:.65rem 1rem;background:#b20a2e;color:white;cursor:pointer";
+    host.addEventListener("beforeinstallprompt", event => {
+      event.preventDefault();
+      doc.body.append(install);
+      install.onclick = async () => {
+        install.remove();
+        await event.prompt();
+      };
+    });
+    host.addEventListener("appinstalled", () => install.remove());
+    for (const [rel, file] of [
+      ["manifest", "manifest.json"], ["apple-touch-icon", "apple-touch-icon.png"],
+      ["icon", "icon-192.png"]
+    ]) {
+      const link = doc.createElement("link");
+      link.rel = rel;
+      link.href = new URL(file, assets).href;
+      if (rel === "manifest") link.crossOrigin = "use-credentials";
+      doc.head.append(link);
+    }
+    oldLinks.forEach(link => link.remove());
+    for (const [name, content] of [
+      ["apple-mobile-web-app-title", "Kill Bill"],
+      ["apple-mobile-web-app-capable", "yes"]
+    ]) {
+      const meta = doc.head.querySelector(`meta[name="${name}"]`) || doc.createElement("meta");
+      meta.name = name;
+      meta.content = content;
+      doc.head.append(meta);
+    }
+    doc.title = "Project Kill Bill";
+  } catch (error) {
+    console.warn("Kill Bill install branding unavailable", error.name);
+  }
+})();
+</script>

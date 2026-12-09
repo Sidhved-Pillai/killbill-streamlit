@@ -1,9 +1,9 @@
 {
-  "id": "./",
+  "id": "/",
   "name": "Project Kill Bill",
   "short_name": "Kill Bill",
-  "start_url": "./index.html",
-  "scope": "./",
+  "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#b20a2e",

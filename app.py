@@ -470,8 +470,37 @@ PREMIUM_CSS = """
         .processing-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .progress-summary { grid-template-columns: 1fr auto; }
         .eta-pill { grid-column: 1 / -1; grid-row: 2; text-align: center; }
-        .premium-title { font-size: 2.35rem; }
-        .invoice-illustration { transform: scale(.86); margin-bottom: 0; }
+        [data-testid="stMainBlockContainer"] {
+            padding: 1rem clamp(.85rem, 4vw, 1.5rem) 2rem;
+        }
+        .premium-title-wrap { margin-bottom: 0; }
+        .title-kicker { color: #374151; font-size: .67rem; }
+        .premium-title { font-size: clamp(1.75rem, 7vw, 2.35rem); padding: .3rem 0; }
+        .landing-hero { margin: 0 auto .3rem; }
+        .landing-hero h2 { font-size: clamp(1.45rem, 5.8vw, 2rem); padding: 0; }
+        .landing-hero p { font-size: .95rem; line-height: 1.4; margin-top: .45rem; }
+        .landing-hero p br { display: none; }
+        .invoice-illustration { width: min(100%, 280px); height: 148px; margin-bottom: .55rem; }
+        .invoice-sheet { width: 98px; height: 122px; padding-top: 16px; }
+        .invoice-sheet.left, .invoice-sheet.right { height: 105px; }
+        .invoice-sheet::after { height: 42px; margin-top: 12px; }
+        .upload-heading, .upload-support { display: none; }
+        [data-testid="stFileUploader"] section {
+            flex-direction: column;
+            align-items: stretch;
+            text-align: center;
+            padding: .85rem;
+            gap: .55rem;
+            border: 2px dashed #e5a7ab;
+            background: #fff4f5;
+        }
+        [data-testid="stFileUploader"] section button {
+            width: 100%;
+            min-height: 48px;
+        }
+        [data-testid="stButton"] button, [data-testid="stDownloadButton"] button {
+            min-height: 44px;
+        }
     }
 </style>
 """
@@ -1360,8 +1389,7 @@ st.markdown(
             <div class="invoice-sheet">Bisleri</div>
         </div>
         <h2>Upload Your Bisleri Bills</h2>
-        <p>Add your Bisleri bills and let us do the rest.<br>
-        We’ll scan, extract and create the invoices for you.</p>
+        <p>Add your Bisleri bills and we’ll scan them, extract the details, and create your invoices.</p>
     </div>
     <div class="upload-heading">Upload Bills</div>
     """,

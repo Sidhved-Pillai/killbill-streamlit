@@ -11,7 +11,10 @@ WAKE_ROUTES = (
 
 
 def try_route(page, route):
-    page.goto(BASE_URL + route, wait_until="domcontentloaded", timeout=30_000)
+    response = page.goto(BASE_URL + route, wait_until="domcontentloaded", timeout=30_000)
+    if response and response.status >= 400:
+        print(f"Wake route {route} returned HTTP {response.status}.")
+        return False
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         for frame in page.frames:

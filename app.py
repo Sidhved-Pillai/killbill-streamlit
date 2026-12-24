@@ -1359,7 +1359,7 @@ def render_processing_summary(database_path):
 
 
 st.set_page_config(
-    page_title="Project Kill Bill",
+    page_title="KillBill",
     page_icon="",
     layout="wide",
 )
@@ -1370,8 +1370,7 @@ st.markdown(PREMIUM_CSS, unsafe_allow_html=True)
 st.markdown(
     """
     <div class="premium-title-wrap">
-        <div class="title-kicker">Billing Operations Suite</div>
-        <h1 class="premium-title">Project <span>Kill Bill</span></h1>
+        <h1 class="premium-title"><span>KillBill</span></h1>
     </div>
     """,
     unsafe_allow_html=True,
@@ -1389,7 +1388,7 @@ st.markdown(
             <div class="invoice-sheet">Bisleri</div>
         </div>
         <h2>Upload Your Bisleri Bills</h2>
-        <p>Add your Bisleri bills and we’ll scan them, extract the details, and create your invoices.</p>
+        <p>Add your Bisleri bills and Kill Bill will scan them, extract the details, and create your invoices.</p>
     </div>
     <div class="upload-heading">Upload Bills</div>
     """,

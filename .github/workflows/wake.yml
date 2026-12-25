@@ -1,9 +1,8 @@
-name: Wake KillBill at 10 a.m. IST
+name: Keep KillBill online
 
 on:
   schedule:
-    - cron: '30 4 * * *' # 10:00 IST
-    - cron: '37 4 * * *' # 10:07 IST backup if GitHub misses the primary run
+    - cron: '17 */4 * * *' # Check every four hours, outside the top-of-hour rush.
   workflow_dispatch:
 
 permissions:

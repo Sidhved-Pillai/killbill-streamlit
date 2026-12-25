@@ -1,46 +1,34 @@
-"""Wake KillBill using the same browser flow as Project Rolling."""
+"""Open KillBill's public page and wake Streamlit if prompted."""
 import time
 
 from playwright.sync_api import Error, sync_playwright
 
-BASE_URL = "https://killbill-app.streamlit.app"
-WAKE_ROUTES = (
-    "/~/+/component/killbill_install.install/index.html",
-    "/~/+/?embed=true",
-)
+URL = "https://killbill-app.streamlit.app/"
 
 
-def try_route(page, route):
-    response = page.goto(BASE_URL + route, wait_until="domcontentloaded", timeout=30_000)
+def wake(page, timeout=300):
+    response = page.goto(URL, wait_until="domcontentloaded", timeout=60_000)
     if response and response.status >= 400:
-        print(f"Wake route {route} returned HTTP {response.status}.")
-        return False
-    deadline = time.monotonic() + 180
+        raise RuntimeError(f"KillBill returned HTTP {response.status}.")
+
+    deadline = time.monotonic() + timeout
+    wake_requested = False
     while time.monotonic() < deadline:
         for frame in page.frames:
             try:
-                if frame.get_by_role("heading", name="Upload Your Bisleri Bills", exact=True).is_visible():
-                    print("KillBill billing workspace is ready.")
-                    return True
+                if frame.get_by_test_id("stFileUploader").is_visible():
+                    print("KillBill bill uploader is ready.", flush=True)
+                    return
                 button = frame.get_by_role("button", name="Yes, get this app back up!", exact=True)
                 if button.is_visible() and button.is_enabled():
                     button.click(timeout=5_000)
-                    print("Requested Streamlit wake-up.")
+                    wake_requested = True
+                    print("Requested Streamlit wake-up.", flush=True)
             except Error:
-                # Cloud can replace a frame while the workspace starts.
+                # Streamlit can replace its frames while the app starts.
                 continue
         page.wait_for_timeout(3_000)
-    return False
-
-
-def wake(page):
-    for route in WAKE_ROUTES:
-        try:
-            if try_route(page, route):
-                return
-        except Error as error:
-            print(f"Wake route {route} failed ({type(error).__name__}).")
-    raise RuntimeError("KillBill workspace did not load on either wake route.")
+    raise RuntimeError(f"KillBill bill uploader did not load (wake requested: {wake_requested}).")
 
 
 if __name__ == "__main__":

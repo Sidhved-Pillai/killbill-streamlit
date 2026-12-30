@@ -26,6 +26,7 @@ from excel_export import build_excel_workbook, excel_export_filename
 from invoice_archive import ArchiveError, configured_client
 from processed_batches import export_batch, snapshot_id, render_processed_batches
 from killbill_auth import require_login, end_session
+from killbill_navigation import render_workspace_navigation
 from killbill_install import register_installer
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
@@ -1406,20 +1407,7 @@ st.set_page_config(
 register_installer()
 member = require_login()
 st.markdown(PREMIUM_CSS, unsafe_allow_html=True)
-session_left, session_right = st.columns([4, 1])
-session_left.caption(f"Signed in as {member}")
-if session_right.button("Logout", key="killbill_logout", use_container_width=True):
-    end_session()
-    st.rerun()
-
-st.markdown(
-    """
-    <div class="premium-title-wrap">
-        <h1 class="premium-title"><span>KillBill</span></h1>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
+render_workspace_navigation(member, end_session)
 
 init_database()
 init_invoice_history_database(DATABASE_PATH)

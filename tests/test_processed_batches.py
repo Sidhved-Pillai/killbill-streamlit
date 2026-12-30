@@ -141,3 +141,45 @@ render_processed_batches(lambda: Client())
     app.button(key="view_session_"+"a"*64).click().run()
     assert not app.exception
     assert len(app.dataframe[0].value)==20
+
+
+def test_pagination_hidden_when_one_page_and_aligned_for_multiple_pages():
+    from streamlit.testing.v1 import AppTest
+    header = """
+from processed_batches import render_processed_batches
+from killbill_auth import AUTH_MEMBER, AUTH_UNTIL
+import streamlit as st
+import time
+import json
+from urllib.parse import urlsplit, parse_qs
+st.session_state[AUTH_MEMBER] = "Sid"
+st.session_state[AUTH_UNTIL] = time.monotonic() + 3600
+"""
+    fake = """
+class Client:
+    def _request(self, method, path):
+        params=parse_qs(urlsplit(path).query)
+        offset=int(params.get("offset",["0"])[0])
+        limit=int(params.get("limit",["26"])[0])
+        return json.dumps([{"session_id":f"{i:064x}","exported_at":"2026-12-30T09:30:00Z","invoice_count":1}
+             for i in range(total)][offset:offset+limit]).encode()
+    def resolve(self, refs):
+        return {}
+render_processed_batches(lambda: Client())
+"""
+    for count in (0,20):
+        app=AppTest.from_string(header+f"total={count}\n"+fake).run()
+        assert not app.exception
+        assert not any(b.label in ("Previous","Next") for b in app.button)
+    app=AppTest.from_string(header+"total=26\n"+fake,default_timeout=20).run()
+    assert not app.exception
+    assert app.button(key="previous_history").disabled
+    assert not app.button(key="next_history").disabled
+    app.button(key="next_history").click().run()
+    assert not app.exception
+    assert not app.button(key="previous_history").disabled
+    assert app.button(key="next_history").disabled
+    assert any("Page 2" in x.value for x in app.markdown)
+    app.button(key="previous_history").click().run()
+    assert not app.exception
+    assert any("Page 1" in x.value for x in app.markdown)

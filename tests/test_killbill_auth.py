@@ -51,7 +51,7 @@ with patch.object(killbill_auth,"fetch_verifiers",lambda:rows), patch.object(kil
     app.button[0].click().run()
     assert not app.exception
     assert [t.label for t in app.tabs]==["Home","Processed Bills"]
-    assert any("Signed in as Vijay" in x.value for x in app.caption)
+    assert any("Signed in as Vijay" in x.value for x in app.markdown)
     assert not any(x.label=="History access code" for x in app.text_input)
     app.button(key="killbill_logout").click().run()
     assert not app.exception

@@ -128,16 +128,23 @@ def format_timestamp(value):
         return "Exported time unavailable"
 
 
+def change_history_page(page):
+    st.session_state["history_page"] = max(0, page)
+    for key in ("history_sessions", "history_selected", "history_documents", "history_preview"):
+        st.session_state.pop(key, None)
+
+
 def render_processed_batches(client_factory):
     if not is_authenticated():
         return
-    st.subheader("Processed Bills")
-    st.caption("Only exported invoice batches appear here, newest first.")
+    heading, refresh = st.columns([5, 1], vertical_alignment="center")
+    heading.subheader("Processed Bills")
+    heading.caption("Only exported invoice batches appear here, newest first.")
     try:
         client = client_factory()
         if not client:
             raise ArchiveError("Archive unavailable.")
-        if st.button("Refresh sessions", key="refresh_history") or "history_sessions" not in st.session_state:
+        if refresh.button("Refresh", icon=":material/refresh:", key="refresh_history") or "history_sessions" not in st.session_state:
             st.session_state["history_sessions"] = list_sessions(client, st.session_state.get("history_page", 0))
         sessions = st.session_state["history_sessions"]
         if not sessions:
@@ -155,16 +162,16 @@ def render_processed_batches(client_factory):
                     st.session_state["history_selected"] = selected
                     st.session_state["history_documents"] = client.resolve(
                         [x["document_id"] for x in selected["invoices"] if x["document_id"]])
-        previous, following = st.columns(2)
         page = st.session_state.get("history_page", 0)
-        if previous.button("Previous", disabled=page == 0, key="previous_history"):
-            st.session_state["history_page"] = page - 1
-            st.session_state.pop("history_sessions", None)
-            st.rerun()
-        if following.button("Next", disabled=len(sessions) <= 25, key="next_history"):
-            st.session_state["history_page"] = page + 1
-            st.session_state.pop("history_sessions", None)
-            st.rerun()
+        has_next = len(sessions) > 25
+        if page > 0 or has_next:
+            with st.container(key="kb_history_pagination"):
+                previous, indicator, following = st.columns([1, 1, 1], vertical_alignment="center")
+                previous.button("Previous", disabled=page == 0, key="previous_history",
+                                use_container_width=True, on_click=change_history_page, args=(page - 1,))
+                indicator.markdown(f"Page {page + 1}")
+                following.button("Next", disabled=not has_next, key="next_history",
+                                 use_container_width=True, on_click=change_history_page, args=(page + 1,))
         selected = st.session_state.get("history_selected")
         if selected:
             st.divider()

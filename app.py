@@ -26,7 +26,7 @@ from excel_export import build_excel_workbook, excel_export_filename
 from invoice_archive import ArchiveError, configured_client
 from processed_batches import export_batch, snapshot_id, render_processed_batches
 from killbill_auth import require_login, end_session
-from killbill_navigation import render_workspace_navigation
+from killbill_navigation import MOBILE_LOGIN_CSS, render_workspace_navigation
 from killbill_install import register_installer
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
@@ -1405,6 +1405,7 @@ st.set_page_config(
 )
 
 register_installer()
+st.markdown(MOBILE_LOGIN_CSS, unsafe_allow_html=True)
 member = require_login()
 st.markdown(PREMIUM_CSS, unsafe_allow_html=True)
 render_workspace_navigation(member, end_session)
@@ -1451,20 +1452,21 @@ with home_tab:
             """,
             unsafe_allow_html=True,
         )
-        preview_files = uploaded_files[:5]
-        preview_columns = st.columns(len(preview_files) + (1 if file_count > 5 else 0))
-        for preview_column, uploaded_file in zip(preview_columns, preview_files):
-            with preview_column:
-                extension = uploaded_file.name.rsplit(".", 1)[-1].lower()
-                if extension in {"png", "jpg", "jpeg"}:
-                    st.image(uploaded_file, use_container_width=True)
-                else:
-                    st.markdown("### PDF")
-                st.caption(uploaded_file.name)
-        if file_count > 5:
-            with preview_columns[-1]:
-                st.markdown(f"### +{file_count - 5}")
-                st.caption("more bills")
+        with st.container(key="kb_upload_previews"):
+            preview_files = uploaded_files[:5]
+            preview_columns = st.columns(len(preview_files) + (1 if file_count > 5 else 0))
+            for preview_column, uploaded_file in zip(preview_columns, preview_files):
+                with preview_column:
+                    extension = uploaded_file.name.rsplit(".", 1)[-1].lower()
+                    if extension in {"png", "jpg", "jpeg"}:
+                        st.image(uploaded_file, use_container_width=True)
+                    else:
+                        st.markdown("### PDF")
+                    st.caption(uploaded_file.name)
+            if file_count > 5:
+                with preview_columns[-1]:
+                    st.markdown(f"### +{file_count - 5}")
+                    st.caption("more bills")
 
     current_signature = processing_batch_signature(uploaded_files) if uploaded_files else ""
     processing_state = st.session_state.get(PROCESSING_STATE_KEY)
@@ -1482,15 +1484,16 @@ with home_tab:
     show_start_button = not processing_state or not selection_matches
     start_clicked = False
     if show_start_button:
-        _, start_button_column, _ = st.columns([1, 3, 1])
-        with start_button_column:
-            start_clicked = st.button(
-                "Start Scanning Bills",
-                disabled=not uploaded_files,
-                type="primary",
-                use_container_width=True,
-                key="start_invoice_processing",
-            )
+        with st.container(key="kb_start_scan"):
+            _, start_button_column, _ = st.columns([1, 3, 1])
+            with start_button_column:
+                start_clicked = st.button(
+                    "Start Scanning Bills",
+                    disabled=not uploaded_files,
+                    type="primary",
+                    use_container_width=True,
+                    key="start_invoice_processing",
+                )
 
     if start_clicked:
         processing_state = create_processing_state(uploaded_files)

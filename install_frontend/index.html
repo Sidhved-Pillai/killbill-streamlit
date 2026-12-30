@@ -13,6 +13,16 @@
 <style>
 html, body { margin: 0; height: 100%; background: #f8f9fa; }
 iframe { display: block; width: 100%; height: 100%; border: 0; }
+@media (max-width: 850px) {
+  /* iOS WebKit can expand an iframe to its contents' intrinsic width.
+     A definite minimum plus a tiny specified width keeps it viewport-sized. */
+  html, body { width: 100%; max-width: 100%; min-width: 0; overflow: hidden; }
+  iframe {
+    position: absolute; inset: 0; box-sizing: border-box;
+    width: 1px; min-width: 100%; max-width: 100%;
+    height: 100%; height: 100dvh;
+  }
+}
 button { position: fixed; bottom: 1rem; left: 1rem; padding: .65rem 1rem;
   border: 0; border-radius: .6rem; background: #b20a2e; color: white; cursor: pointer; }
 </style>

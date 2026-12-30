@@ -137,20 +137,22 @@ def change_history_page(page):
 def render_processed_batches(client_factory):
     if not is_authenticated():
         return
-    heading, refresh = st.columns([5, 1], vertical_alignment="center")
-    heading.subheader("Processed Bills")
-    heading.caption("Only exported invoice batches appear here, newest first.")
+    with st.container(key="kb_history_heading"):
+        heading, refresh = st.columns([5, 1], vertical_alignment="center")
+        heading.subheader("Processed Bills")
+        heading.caption("Only exported invoice batches appear here, newest first.")
+        refresh_requested = refresh.button("Refresh", icon=":material/refresh:", key="refresh_history")
     try:
         client = client_factory()
         if not client:
             raise ArchiveError("Archive unavailable.")
-        if refresh.button("Refresh", icon=":material/refresh:", key="refresh_history") or "history_sessions" not in st.session_state:
+        if refresh_requested or "history_sessions" not in st.session_state:
             st.session_state["history_sessions"] = list_sessions(client, st.session_state.get("history_page", 0))
         sessions = st.session_state["history_sessions"]
         if not sessions:
             st.info("No exported batches yet. Scan invoices and export a batch from Home.")
         for session in sessions[:25]:
-            with st.container(border=True):
+            with st.container(border=True, key="kb_session_" + session["session_id"]):
                 details, action = st.columns([4, 1])
                 details.write(f"**{format_timestamp(session['exported_at'])}**")
                 details.caption(f"{session['invoice_count']} invoice(s)")

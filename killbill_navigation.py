@@ -118,6 +118,7 @@ div[data-testid="stDownloadButton"] > button:focus-visible{
 }
 [data-testid="stTabs"] [role="tablist"]::before,
 [data-testid="stTabs"] [role="tablist"]::after,
+[data-testid="stTabs"] .react-aria-SelectionIndicator,
 [data-testid="stTabs"] [data-baseweb="tab-highlight"],
 [data-testid="stTabs"] [data-baseweb="tab-border"],
 [data-testid="stTabs"] [data-testid="stTab"]::after{display:none!important}

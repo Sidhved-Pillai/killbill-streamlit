@@ -42,14 +42,15 @@ def build_excel_workbook(dataframe):
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.title = "Bisleri Billing"
+    export_columns = [*EXPORT_COLUMNS, ("Document ID", "Document ID")] if "Document ID" in dataframe.columns else EXPORT_COLUMNS
 
-    for column_number, (_, header) in enumerate(EXPORT_COLUMNS, start=1):
+    for column_number, (_, header) in enumerate(export_columns, start=1):
         cell = worksheet.cell(row=1, column=column_number, value=header)
         cell.font = Font(bold=True)
         cell.fill = PatternFill(fill_type="solid", fgColor=HEADER_FILL)
 
     for row_number, (_, row) in enumerate(dataframe.iterrows(), start=2):
-        for column_number, (source_column, _) in enumerate(EXPORT_COLUMNS, start=1):
+        for column_number, (source_column, _) in enumerate(export_columns, start=1):
             value = _excel_value(row[source_column]) if source_column in dataframe.columns else None
             cell = worksheet.cell(row=row_number, column=column_number, value=value)
             if isinstance(value, str):
@@ -57,9 +58,11 @@ def build_excel_workbook(dataframe):
                 cell.data_type = "s"
 
     worksheet.freeze_panes = "A2"
+    if "Document ID" in dataframe.columns:
+        worksheet.auto_filter.ref = worksheet.dimensions
 
     centered_columns = {"Vehicle Type", "Case", "Jar"}
-    for column_number, (_, header) in enumerate(EXPORT_COLUMNS, start=1):
+    for column_number, (_, header) in enumerate(export_columns, start=1):
         if header in centered_columns:
             for cell in worksheet.iter_cols(
                 min_col=column_number,
@@ -80,7 +83,7 @@ def build_excel_workbook(dataframe):
                 for item in cell:
                     item.number_format = FREIGHT_NUMBER_FORMAT
 
-        if header == "Lookup Status":
+        if header in ("Lookup Status", "Document ID"):
             for cell in worksheet.iter_cols(
                 min_col=column_number,
                 max_col=column_number,

@@ -22,6 +22,7 @@ from customer_master import (
     load_customer_master,
 )
 from excel_export import build_excel_workbook, excel_export_filename
+from invoice_archive import ArchiveError, configured_client
 from killbill_install import register_installer
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
@@ -520,6 +521,8 @@ COLUMNS = [
     "Lookup Status",
 ]
 
+RESULT_COLUMNS = [*COLUMNS, "Document ID"]
+
 MIME_TYPES = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -952,10 +955,15 @@ def _advance_processing_cursor(state):
         state["status"] = "complete"
 
 
-def _store_extracted_invoice(uploaded_file, index, state, records):
+def _store_extracted_invoice(uploaded_file, index, state, records, archived=None, archive_client=None):
     if not records:
         raise ValueError("No invoice data was found in this file.")
     records = enrich_invoice_records(records)
+    if archived and archive_client:
+        try:
+            records = archive_client.register_rows(archived, records)
+        except (ArchiveError, ValueError, TypeError, KeyError):
+            state.setdefault("archive_errors", {})[str(index)] = "Invoice reference could not be saved."
     accepted_records, duplicates = store_new_invoice_records(records, DATABASE_PATH)
     store_processed_uploads([uploaded_file], DATABASE_PATH)
     for accepted_record in accepted_records:
@@ -1018,11 +1026,24 @@ def process_invoice_window(uploaded_files, state, worker_count=INVOICE_SCAN_WORK
     for index in pending_indexes:
         state["statuses"][index] = "processing"
 
+    try:
+        archive_client = configured_client()
+    except ArchiveError:
+        archive_client = None
+        state["archive_configuration_error"] = True
+
     def extract(index):
+        archived, archive_error = None, ""
+        if archive_client:
+            try:
+                file = uploaded_files[index]
+                archived = archive_client.archive_file(file.name, file.getvalue())
+            except (ArchiveError, ValueError, TypeError):
+                archive_error = "Invoice evidence could not be archived."
         try:
-            return analyze_bills([uploaded_files[index]]), None
+            return analyze_bills([uploaded_files[index]]), None, archived, archive_error
         except Exception as error:
-            return None, error
+            return None, error, archived, archive_error
 
     window_started_at = time.monotonic()
     with ThreadPoolExecutor(max_workers=len(pending_indexes)) as executor:
@@ -1037,11 +1058,13 @@ def process_invoice_window(uploaded_files, state, worker_count=INVOICE_SCAN_WORK
     )
 
     for index in pending_indexes:
-        records, error = outcomes[index]
+        records, error, archived, archive_error = outcomes[index]
+        if archive_error:
+            state.setdefault("archive_errors", {})[str(index)] = archive_error
         uploaded_file = uploaded_files[index]
         if error is None:
             try:
-                _store_extracted_invoice(uploaded_file, index, state, records)
+                _store_extracted_invoice(uploaded_file, index, state, records, archived, archive_client)
             except Exception as storage_error:
                 _record_invoice_failure(uploaded_file, index, state, storage_error)
         else:
@@ -1131,7 +1154,7 @@ def include_duplicate_records(state):
 
 def publish_processing_results(state):
     """Expose the finalized records to the established editor/export workflow."""
-    st.session_state["bill_data"] = pd.DataFrame(state["records"], columns=COLUMNS)
+    st.session_state["bill_data"] = pd.DataFrame(state["records"], columns=RESULT_COLUMNS)
     st.session_state["processing_new_count"] = len(state["records"])
     st.session_state["duplicate_invoices"] = []
     st.session_state["show_processing_results"] = False
@@ -1275,7 +1298,7 @@ def show_duplicate_invoice_dialog(database_path):
                     database_path,
                 )
 
-            reuploaded_data = pd.DataFrame(records, columns=COLUMNS)
+            reuploaded_data = pd.DataFrame(records, columns=RESULT_COLUMNS)
             current_bill_data = st.session_state.get("bill_data")
             if current_bill_data is None or current_bill_data.empty:
                 st.session_state["bill_data"] = reuploaded_data
@@ -1322,7 +1345,7 @@ def show_duplicate_invoice_dialog(database_path):
                 database_path,
             )
             current_bill_data = st.session_state.get("bill_data")
-            reuploaded_data = pd.DataFrame([record], columns=COLUMNS)
+            reuploaded_data = pd.DataFrame([record], columns=RESULT_COLUMNS)
             if current_bill_data is None or current_bill_data.empty:
                 st.session_state["bill_data"] = reuploaded_data
             else:
@@ -1595,7 +1618,7 @@ if selection_matches:
                 f"View {len(processing_state['records'])} invoices processed so far"
             ):
                 st.dataframe(
-                    pd.DataFrame(processing_state["records"], columns=COLUMNS),
+                    pd.DataFrame(processing_state["records"], columns=RESULT_COLUMNS),
                     use_container_width=True,
                     hide_index=True,
                 )
@@ -1779,6 +1802,7 @@ if (
 
     edited_df = st.data_editor(
         st.session_state["bill_data"],
+        disabled=["Document ID"] if "Document ID" in st.session_state["bill_data"] else [],
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
@@ -1791,6 +1815,15 @@ if (
     )
 
     st.session_state["bill_data"] = edited_df
+
+    if "Document ID" in edited_df:
+        missing = edited_df["Document ID"].fillna("").astype(str).str.strip().eq("").sum()
+        if missing:
+            st.warning(f"{missing} invoice row(s) have no saved document reference. "
+                       "The spreadsheet remains usable; OneShot will flag these for attention. "
+                       "Keep the source files until the archive is confirmed.")
+        else:
+            st.caption("Invoice evidence saved. Keep the Document ID column unchanged when editing Excel.")
 
     missing_freight = pd.to_numeric(edited_df["Freight Charge"], errors="coerce").isna()
     if missing_freight.any():

@@ -24,6 +24,7 @@ from customer_master import (
 )
 from excel_export import build_excel_workbook, excel_export_filename
 from invoice_archive import ArchiveError, configured_client
+from invoice_number_validation import invoice_number_issues
 from processed_batches import export_batch, snapshot_id, render_processed_batches
 from killbill_auth import require_login, end_session
 from killbill_navigation import MOBILE_LOGIN_CSS, render_workspace_navigation
@@ -579,6 +580,7 @@ Return ONLY a single valid JSON list of objects. Each object represents one invo
 
 Rules:
 - Return one object for each invoice visible in the supplied file. Normally there is exactly one.
+- For "Invoice No.", transcribe the actual printed invoice number, not a customer code or another reference. TON-series invoice numbers are exactly 12 total characters; MUM-series invoice numbers are exactly 15 total characters. Count the prefix in the length. Re-read the printed number carefully when the length differs. Do not include the field label or spaces, truncate, pad, guess or invent missing characters to force a length match. If still uncertain, return the visible transcription as read for manual review. Do not impose these lengths on other series.
 - Extract the "Shipped To" section in this exact order: Customer Code, Customer Name, address lines, then administrative fields.
 - "Loading Point": extract the invoice origin from the "Shipped From" section only. Normalize it to exactly one of Thane, Vasai, Andheri, Vidya Vihar, Bhiwandi, Kandivali, PRPL, Wada, Mahul, Khopoli, Kamshet, or Ambernath. Use null when it cannot be determined.
 - "Customer Code": extract only the value after "Customer Code :" (or "Customer Code:") in the "Shipped To" section. Do not use any other identifier.
@@ -1678,9 +1680,10 @@ with home_tab:
             processed_count = sum(
                 status == "processed" for status in processing_state["statuses"]
             )
+            number_issues = invoice_number_issues(processing_state["records"])
             completion_title = (
                 "All Bills Processed Successfully"
-                if error_count == 0
+                if error_count == 0 and not number_issues
                 else "Processing Complete"
             )
             st.markdown(f'<h2 class="scan-heading">{completion_title}</h2>', unsafe_allow_html=True)
@@ -1688,6 +1691,11 @@ with home_tab:
                 f'<p class="scan-subtitle">All {total_files} uploaded bills have been reviewed.</p>',
                 unsafe_allow_html=True,
             )
+            if number_issues and not st.session_state.get("show_processing_results", False):
+                st.warning(
+                    f"{len(number_issues)} TON/MUM invoice number(s) need length "
+                    "review. Open the extracted data to check them against their source."
+                )
             st.markdown(
                 f"""
                 <div class="processing-stats">
@@ -1833,6 +1841,16 @@ with home_tab:
 
         st.caption("Your invoice images remain temporary until you export this batch. Keep the Document ID column unchanged in Excel.")
 
+        number_issues = invoice_number_issues(edited_df.to_dict(orient="records"))
+        if number_issues:
+            st.error(
+                f"{len(number_issues)} invoice number(s) need correction before export. "
+                "TON = 12 total characters; MUM = 15 total characters. "
+                "Compare the listed values with their original invoices and edit Invoice No. above."
+            )
+            with st.expander("Review invoice number issues", expanded=True):
+                st.dataframe(number_issues, hide_index=True, use_container_width=True)
+
         missing_freight = pd.to_numeric(edited_df["Freight Charge"], errors="coerce").isna()
         if missing_freight.any():
             st.warning(
@@ -1847,10 +1865,10 @@ with home_tab:
         current_set_matches = bool(selection_matches and active_state.get("batch_id"))
         fingerprint = snapshot_id(active_state.get("batch_id", ""), edited_df)
         prepared = st.session_state.get("prepared_export", {})
-        ready = prepared.get("fingerprint") == fingerprint
+        ready = prepared.get("fingerprint") == fingerprint and not number_issues
         if not ready:
             if st.button("Export Batch", type="primary", use_container_width=True,
-                         disabled=not current_set_matches, key="archive_export_batch"):
+                         disabled=not current_set_matches or bool(number_issues), key="archive_export_batch"):
                 try:
                     with st.spinner("Saving only the invoices included in this export…"):
                         data, session = export_batch(configured_client(), uploaded_files, active_state, edited_df)
@@ -1871,7 +1889,7 @@ with home_tab:
                 st.warning("OneShot will flag these invoices for attention. This download will not enter Processed Bills. Keep the original invoices.")
                 st.download_button("Download Excel (without evidence)", build_excel_workbook(fallback),
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    file_name=excel_export_filename(), key="fallback_excel")
+                    file_name=excel_export_filename(), key="fallback_excel", disabled=bool(number_issues))
         else:
             st.success(f"Exported session saved • {prepared['session']['invoice_count']} invoice(s).")
             missing_evidence = sum(not row["document_id"] for row in prepared["session"]["invoices"])
@@ -1910,7 +1928,9 @@ with home_tab:
                 data=build_billing_statement_workbook(billing_statement),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 file_name=billing_statement_filename(billing_statement),
-                disabled=not ready and not st.session_state.get("unarchived_export_option", False),
+                disabled=bool(number_issues) or (
+                    not ready and not st.session_state.get("unarchived_export_option", False)
+                ),
             )
 
 with history_tab:

@@ -12,6 +12,7 @@ import streamlit as st
 from invoice_archive import ArchiveError, REFERENCE, TABLE
 from killbill_auth import is_authenticated
 from excel_export import build_excel_workbook
+from invoice_number_validation import require_valid_invoice_numbers
 
 SESSIONS_TABLE = "killbill_export_sessions"
 SESSION_ID = re.compile(r"^[0-9a-f]{64}$")
@@ -38,6 +39,7 @@ def export_batch(client, uploaded_files, state, frame):
     if frame.empty or not state.get("batch_id"):
         raise ArchiveError("No current export batch.")
     rows = _records(frame)
+    require_valid_invoice_numbers(rows)
     references = [row.get("Document ID") for row in rows]
     counts = Counter(ref for ref in references if isinstance(ref, str))
     sources = state.get("draft_sources", {})

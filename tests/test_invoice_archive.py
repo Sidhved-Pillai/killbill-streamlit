@@ -75,7 +75,7 @@ def test_config_rejects_broad_secret_key():
         ArchiveConfig.from_settings({"INVOICE_ARCHIVE_URL":"https://example.supabase.co","INVOICE_ARCHIVE_PUBLISHABLE_KEY":"sb_secret_test","INVOICE_ARCHIVE_EMAIL":"writer@example.test","INVOICE_ARCHIVE_PASSWORD":"secret"})
 
 
-def test_scanning_archives_first_and_fails_soft(monkeypatch):
+def test_scanning_never_archives_until_explicit_export(monkeypatch):
     import app
     class Upload:
         name = "test.png"
@@ -93,5 +93,7 @@ def test_scanning_archives_first_and_fails_soft(monkeypatch):
     monkeypatch.setattr(app, "log_processed_invoice", lambda *_:None)
     state=app.create_processing_state([Upload()])
     app.process_invoice_window([Upload()],state)
-    assert events == ["archive","scan"] and state["statuses"]==["processed"]
-    assert state["archive_errors"] and "Document ID" not in state["records"][0]
+    assert events == ["scan"] and state["statuses"]==["processed"]
+    assert "archive_errors" not in state
+    assert REFERENCE.fullmatch(state["records"][0]["Document ID"])
+    assert state["draft_sources"][state["records"][0]["Document ID"]]["index"] == 0

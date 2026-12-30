@@ -8,6 +8,7 @@ import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
+from uuid import uuid4
 
 import pandas as pd
 import pypdf
@@ -23,6 +24,7 @@ from customer_master import (
 )
 from excel_export import build_excel_workbook, excel_export_filename
 from invoice_archive import ArchiveError, configured_client
+from processed_batches import export_batch, snapshot_id, render_processed_batches
 from killbill_install import register_installer
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
@@ -148,6 +150,30 @@ PREMIUM_CSS = """
         color: #D32F2F;
     }
 
+    [data-testid="stTabs"] [role="tablist"] {
+        max-width: 480px;
+        margin: 0 auto 1.6rem;
+        background: #FFFFFF;
+        padding: .35rem;
+        border: 1px solid #e7e8eb;
+        border-radius: 16px;
+        display: flex;
+        justify-content: center;
+        gap: .4rem;
+    }
+    [data-testid="stTabs"] [role="tab"] {
+        flex: 1;
+        justify-content: center;
+        border-radius: 12px;
+        padding: .65rem .9rem;
+        color: #4b5563;
+        font-weight: 700;
+    }
+    [data-testid="stTabs"] [role="tab"][aria-selected="true"] {
+        background: #D32F2F;
+        color: white;
+    }
+    [data-testid="stTabs"] [data-baseweb="tab-highlight"] { display: none; }
     .landing-hero { max-width: 760px; margin: .75rem auto 1.5rem; text-align: center; }
     .invoice-illustration { position: relative; width: 280px; height: 180px; margin: 0 auto .75rem; border-radius: 50%; background: radial-gradient(circle, rgba(211,47,47,.12), rgba(211,47,47,0) 68%); }
     .invoice-sheet { position: absolute; bottom: 5px; left: 50%; width: 120px; height: 145px; padding-top: 25px; transform: translateX(-50%); background: linear-gradient(#fff, #fafafa); border: 3px solid #e5e7eb; border-radius: 15px; box-shadow: 0 14px 30px rgba(17,17,17,.10); color: #00866a; font-size: 1.3rem; font-style: italic; font-weight: 800; z-index: 2; }
@@ -921,6 +947,8 @@ def create_processing_state(uploaded_files):
     """Create resumable per-file processing state for one upload selection."""
     return {
         "signature": processing_batch_signature(uploaded_files),
+        "batch_id": uuid4().hex,
+        "draft_sources": {},
         "file_names": [str(uploaded_file.name) for uploaded_file in uploaded_files],
         "statuses": ["pending"] * len(uploaded_files),
         "current_index": 0,
@@ -955,15 +983,17 @@ def _advance_processing_cursor(state):
         state["status"] = "complete"
 
 
-def _store_extracted_invoice(uploaded_file, index, state, records, archived=None, archive_client=None):
+def _store_extracted_invoice(uploaded_file, index, state, records):
     if not records:
         raise ValueError("No invoice data was found in this file.")
     records = enrich_invoice_records(records)
-    if archived and archive_client:
-        try:
-            records = archive_client.register_rows(archived, records)
-        except (ArchiveError, ValueError, TypeError, KeyError):
-            state.setdefault("archive_errors", {})[str(index)] = "Invoice reference could not be saved."
+    # IDs bind the editor row to its exact upload without persisting evidence.
+    # Skipped duplicates and deleted rows never enter the export archive.
+    sources = state.setdefault("draft_sources", {})
+    for record in records:
+        reference = "KB-" + uuid4().hex
+        record["Document ID"] = reference
+        sources[reference] = {"index": index, "record": dict(record)}
     accepted_records, duplicates = store_new_invoice_records(records, DATABASE_PATH)
     store_processed_uploads([uploaded_file], DATABASE_PATH)
     for accepted_record in accepted_records:
@@ -1026,24 +1056,11 @@ def process_invoice_window(uploaded_files, state, worker_count=INVOICE_SCAN_WORK
     for index in pending_indexes:
         state["statuses"][index] = "processing"
 
-    try:
-        archive_client = configured_client()
-    except ArchiveError:
-        archive_client = None
-        state["archive_configuration_error"] = True
-
     def extract(index):
-        archived, archive_error = None, ""
-        if archive_client:
-            try:
-                file = uploaded_files[index]
-                archived = archive_client.archive_file(file.name, file.getvalue())
-            except (ArchiveError, ValueError, TypeError):
-                archive_error = "Invoice evidence could not be archived."
         try:
-            return analyze_bills([uploaded_files[index]]), None, archived, archive_error
+            return analyze_bills([uploaded_files[index]]), None
         except Exception as error:
-            return None, error, archived, archive_error
+            return None, error
 
     window_started_at = time.monotonic()
     with ThreadPoolExecutor(max_workers=len(pending_indexes)) as executor:
@@ -1058,13 +1075,11 @@ def process_invoice_window(uploaded_files, state, worker_count=INVOICE_SCAN_WORK
     )
 
     for index in pending_indexes:
-        records, error, archived, archive_error = outcomes[index]
-        if archive_error:
-            state.setdefault("archive_errors", {})[str(index)] = archive_error
+        records, error = outcomes[index]
         uploaded_file = uploaded_files[index]
         if error is None:
             try:
-                _store_extracted_invoice(uploaded_file, index, state, records, archived, archive_client)
+                _store_extracted_invoice(uploaded_file, index, state, records)
             except Exception as storage_error:
                 _record_invoice_failure(uploaded_file, index, state, storage_error)
         else:
@@ -1402,468 +1417,503 @@ st.markdown(
 init_database()
 init_invoice_history_database(DATABASE_PATH)
 
-st.markdown(
-    """
-    <div class="landing-hero">
-        <div class="invoice-illustration" aria-hidden="true">
-            <div class="invoice-sheet left">Bisleri</div>
-            <div class="invoice-sheet right">Bisleri</div>
-            <div class="invoice-sheet">Bisleri</div>
-        </div>
-        <h2>Upload Your Bisleri Bills</h2>
-        <p>Add your Bisleri bills and Kill Bill will scan them, extract the details, and create your invoices.</p>
-    </div>
-    <div class="upload-heading">Upload Bills</div>
-    """,
-    unsafe_allow_html=True,
-)
-
-uploaded_files = st.file_uploader(
-    "Upload one or more bill images or PDFs",
-    type=["png", "jpg", "jpeg", "pdf"],
-    accept_multiple_files=True,
-    label_visibility="collapsed",
-)
-st.markdown(
-    '<div class="upload-support">Supports JPG, PNG, PDF &nbsp;•&nbsp; Up to 200MB per file</div>',
-    unsafe_allow_html=True,
-)
-
-if uploaded_files:
-    file_count = len(uploaded_files)
+home_tab, history_tab = st.tabs(["Home", "Processed Bills"])
+with home_tab:
     st.markdown(
-        f"""
-        <div class="upload-status">
-            {file_count} file{'s' if file_count != 1 else ''} uploaded successfully.
+        """
+        <div class="landing-hero">
+            <div class="invoice-illustration" aria-hidden="true">
+                <div class="invoice-sheet left">Bisleri</div>
+                <div class="invoice-sheet right">Bisleri</div>
+                <div class="invoice-sheet">Bisleri</div>
+            </div>
+            <h2>Upload Your Bisleri Bills</h2>
+            <p>Add your Bisleri bills and Kill Bill will scan them, extract the details, and create your invoices.</p>
         </div>
+        <div class="upload-heading">Upload Bills</div>
         """,
         unsafe_allow_html=True,
     )
-    preview_files = uploaded_files[:5]
-    preview_columns = st.columns(len(preview_files) + (1 if file_count > 5 else 0))
-    for preview_column, uploaded_file in zip(preview_columns, preview_files):
-        with preview_column:
-            extension = uploaded_file.name.rsplit(".", 1)[-1].lower()
-            if extension in {"png", "jpg", "jpeg"}:
-                st.image(uploaded_file, use_container_width=True)
-            else:
-                st.markdown("### PDF")
-            st.caption(uploaded_file.name)
-    if file_count > 5:
-        with preview_columns[-1]:
-            st.markdown(f"### +{file_count - 5}")
-            st.caption("more bills")
 
-current_signature = processing_batch_signature(uploaded_files) if uploaded_files else ""
-processing_state = st.session_state.get(PROCESSING_STATE_KEY)
-selection_matches = bool(
-    processing_state
-    and uploaded_files
-    and processing_state.get("signature") == current_signature
-)
-
-if processing_state and uploaded_files and not selection_matches:
-    st.info(
-        "The uploaded file selection changed. Start a new scan to process this selection."
+    uploaded_files = st.file_uploader(
+        "Upload one or more bill images or PDFs",
+        type=["png", "jpg", "jpeg", "pdf"],
+        accept_multiple_files=True,
+        label_visibility="collapsed",
+    )
+    st.markdown(
+        '<div class="upload-support">Supports JPG, PNG, PDF &nbsp;•&nbsp; Up to 200MB per file</div>',
+        unsafe_allow_html=True,
     )
 
-show_start_button = not processing_state or not selection_matches
-start_clicked = False
-if show_start_button:
-    _, start_button_column, _ = st.columns([1, 3, 1])
-    with start_button_column:
-        start_clicked = st.button(
-            "Start Scanning Bills",
-            disabled=not uploaded_files,
-            type="primary",
-            use_container_width=True,
-            key="start_invoice_processing",
-        )
-
-if start_clicked:
-    processing_state = create_processing_state(uploaded_files)
-    st.session_state[PROCESSING_STATE_KEY] = processing_state
-    for key in (
-        "bill_data",
-        "processing_new_count",
-        "duplicate_invoices",
-        "show_processing_results",
-    ):
-        st.session_state.pop(key, None)
-    st.rerun()
-
-if selection_matches:
-    processing_state = st.session_state[PROCESSING_STATE_KEY]
-    total_files = len(uploaded_files)
-    # Continue sessions created by the previous pause-on-error workflow.
-    if processing_state.get("status") == "error" and processing_state.get("current_error"):
-        legacy_error = processing_state["current_error"]
-        failed_index = legacy_error["file_index"]
-        processing_state["statuses"][failed_index] = "failed"
-        processing_state["errors"][str(failed_index)] = legacy_error
-        processing_state["current_error"] = None
-        processing_state["current_index"] = failed_index + 1
-        processing_state["status"] = (
-            "complete" if processing_state["current_index"] >= total_files else "running"
-        )
-        st.session_state[PROCESSING_STATE_KEY] = processing_state
-        st.rerun()
-    scanned_files = sum(
-        status not in {"pending", "processing"}
-        for status in processing_state["statuses"]
-    )
-    progress_value = scanned_files / total_files if total_files else 0
-
-    st.markdown('<div class="scan-panel">', unsafe_allow_html=True)
-    if processing_state["status"] in {"running", "error", "service_error", "cancelled"}:
-        heading = (
-            "Processing Invoices..."
-            if processing_state["status"] == "running"
-            else "Processing Paused"
-        )
-        st.markdown(f'<h2 class="scan-heading">{heading}</h2>', unsafe_allow_html=True)
-        st.markdown(
-            '<p class="scan-subtitle">Scanning and extracting each Bisleri bill individually</p>',
-            unsafe_allow_html=True,
-        )
-        eta_text = estimated_time_remaining_text(
-            processing_state,
-            total_files - scanned_files,
-        )
+    if uploaded_files:
+        file_count = len(uploaded_files)
         st.markdown(
             f"""
-            <div class="progress-summary">
-                <span>{scanned_files} of {total_files} bills processed</span>
-                <span class="eta-pill"><span class="eta-clock">◷</span>Estimated time remaining: {eta_text}</span>
-                <span class="progress-percent">{round(progress_value * 100)}%</span>
+            <div class="upload-status">
+                {file_count} file{'s' if file_count != 1 else ''} uploaded successfully.
             </div>
             """,
             unsafe_allow_html=True,
         )
-        st.progress(progress_value)
+        preview_files = uploaded_files[:5]
+        preview_columns = st.columns(len(preview_files) + (1 if file_count > 5 else 0))
+        for preview_column, uploaded_file in zip(preview_columns, preview_files):
+            with preview_column:
+                extension = uploaded_file.name.rsplit(".", 1)[-1].lower()
+                if extension in {"png", "jpg", "jpeg"}:
+                    st.image(uploaded_file, use_container_width=True)
+                else:
+                    st.markdown("### PDF")
+                st.caption(uploaded_file.name)
+        if file_count > 5:
+            with preview_columns[-1]:
+                st.markdown(f"### +{file_count - 5}")
+                st.caption("more bills")
 
-    if processing_state["status"] == "running":
-        current_index = processing_state["current_index"]
-        if current_index < total_files:
-            active_indexes = [
-                index for index, status in enumerate(processing_state["statuses"])
-                if status == "pending"
-            ][:INVOICE_SCAN_WORKERS]
-            safe_current_filenames = "<br>".join(
-                html.escape(str(uploaded_files[index].name or "Invoice"))
-                for index in active_indexes
-            )
-            active_label = (
-                f"bills {active_indexes[0] + 1}–{active_indexes[-1] + 1}"
-                if len(active_indexes) > 1
-                else f"bill {active_indexes[0] + 1}"
-            )
-            st.markdown(
-                f"""
-                <div class="current-file-card">
-                    <strong>Currently scanning {active_label} of {total_files}</strong><br>
-                    {safe_current_filenames}
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if st.button(
-                "Stop After Current Bill",
-                key=f"cancel_processing_{current_index}",
-            ):
-                processing_state["status"] = "cancelled"
-                st.session_state[PROCESSING_STATE_KEY] = processing_state
-                st.rerun()
+    current_signature = processing_batch_signature(uploaded_files) if uploaded_files else ""
+    processing_state = st.session_state.get(PROCESSING_STATE_KEY)
+    selection_matches = bool(
+        processing_state
+        and uploaded_files
+        and processing_state.get("signature") == current_signature
+    )
 
-            processing_state = process_invoice_window(uploaded_files, processing_state)
-            st.session_state[PROCESSING_STATE_KEY] = processing_state
-            st.rerun()
-
-    elif processing_state["status"] == "service_error":
-        st.error(
-            "Invoice scanning is temporarily unavailable because the configured "
-            "Gemini API project has depleted its prepaid credits. No bills were "
-            "skipped. Restore the Gemini balance or replace GOOGLE_API_KEY in "
-            "Streamlit secrets, reboot the app, and then retry this batch."
-        )
-        if st.button(
-            "Retry Batch",
-            type="primary",
-            use_container_width=True,
-            key="retry_after_gemini_billing_error",
-        ):
-            processing_state["current_error"] = None
-            processing_state["status"] = "running"
-            st.session_state[PROCESSING_STATE_KEY] = processing_state
-            st.rerun()
-
-    elif processing_state["status"] == "error":
-        error = processing_state["current_error"]
-        safe_error_filename = html.escape(str(error.get("filename") or "Invoice"))
-        safe_error_message = html.escape(
-            str(error.get("message") or "This invoice could not be read.")
-        )
-        st.markdown(
-            f"""
-            <div class="processing-error-card">
-                <strong>Error at bill {error['file_index'] + 1} of {total_files}</strong><br>
-                {safe_error_filename}<br>
-                {safe_error_message}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if processing_state["records"]:
-            with st.expander(
-                f"View {len(processing_state['records'])} invoices processed so far"
-            ):
-                st.dataframe(
-                    pd.DataFrame(processing_state["records"], columns=RESULT_COLUMNS),
-                    use_container_width=True,
-                    hide_index=True,
-                )
-        retry_column, skip_column = st.columns(2)
-        if retry_column.button(
-            f"Retry Bill {error['file_index'] + 1}",
-            type="primary",
-            use_container_width=True,
-            key="retry_failed_invoice",
-        ):
-            processing_state = retry_current_invoice(processing_state)
-            st.session_state[PROCESSING_STATE_KEY] = processing_state
-            st.rerun()
-        if skip_column.button(
-            "Skip This Bill",
-            use_container_width=True,
-            key="skip_failed_invoice",
-        ):
-            processing_state = skip_current_invoice(processing_state, total_files)
-            st.session_state[PROCESSING_STATE_KEY] = processing_state
-            st.rerun()
-
-    elif processing_state["status"] == "cancelled":
+    if processing_state and uploaded_files and not selection_matches:
         st.info(
-            f"Scanning paused after {scanned_files} of {total_files} bills. "
-            "Your completed results are preserved."
-        )
-        if st.button(
-            "Resume Scanning",
-            type="primary",
-            use_container_width=True,
-            key="resume_invoice_processing",
-        ):
-            processing_state["status"] = "running"
-            st.session_state[PROCESSING_STATE_KEY] = processing_state
-            st.rerun()
-
-    elif processing_state["status"] == "complete":
-        duplicate_count = len(processing_state["duplicates"])
-        error_count = len(processing_state["errors"])
-        processed_count = sum(
-            status == "processed" for status in processing_state["statuses"]
-        )
-        completion_title = (
-            "All Bills Processed Successfully"
-            if error_count == 0
-            else "Processing Complete"
-        )
-        st.markdown(f'<h2 class="scan-heading">{completion_title}</h2>', unsafe_allow_html=True)
-        st.markdown(
-            f'<p class="scan-subtitle">All {total_files} uploaded bills have been reviewed.</p>',
-            unsafe_allow_html=True,
-        )
-        st.markdown(
-            f"""
-            <div class="processing-stats">
-                <div class="processing-stat"><span>Total Bills</span><strong>{total_files}</strong></div>
-                <div class="processing-stat"><span>Processed</span><strong>{processed_count}</strong></div>
-                <div class="processing-stat"><span>Duplicates</span><strong>{duplicate_count}</strong></div>
-                <div class="processing-stat"><span>Failed</span><strong>{error_count}</strong></div>
-            </div>
-            """,
-            unsafe_allow_html=True,
+            "The uploaded file selection changed. Start a new scan to process this selection."
         )
 
-        if error_count:
-            failed_files = [
-                error.get("filename", "Invoice")
-                for error in processing_state["errors"].values()
-            ]
-            st.warning(
-                f"{error_count} invoice{'s' if error_count != 1 else ''} could not be read. "
-                "The rest of the batch finished without interruption."
-            )
-            with st.expander(f"Review Failed Bills ({error_count})"):
-                for failed_file in failed_files:
-                    st.write(f"• {failed_file}")
-            if st.button(
-                "Retry Failed Bills",
+    show_start_button = not processing_state or not selection_matches
+    start_clicked = False
+    if show_start_button:
+        _, start_button_column, _ = st.columns([1, 3, 1])
+        with start_button_column:
+            start_clicked = st.button(
+                "Start Scanning Bills",
+                disabled=not uploaded_files,
                 type="primary",
                 use_container_width=True,
-                key="retry_all_failed_invoices",
-            ):
-                processing_state = retry_failed_invoices(processing_state)
-                st.session_state[PROCESSING_STATE_KEY] = processing_state
-                st.session_state.pop("show_processing_results", None)
-                st.rerun()
+                key="start_invoice_processing",
+            )
 
-        if duplicate_count and processing_state["duplicate_decision"] is None:
+    if start_clicked:
+        processing_state = create_processing_state(uploaded_files)
+        st.session_state[PROCESSING_STATE_KEY] = processing_state
+        for key in (
+            "bill_data",
+            "processing_new_count",
+            "duplicate_invoices",
+            "show_processing_results",
+            "prepared_export",
+        ):
+            st.session_state.pop(key, None)
+        st.rerun()
+
+    if selection_matches:
+        processing_state = st.session_state[PROCESSING_STATE_KEY]
+        total_files = len(uploaded_files)
+        # Continue sessions created by the previous pause-on-error workflow.
+        if processing_state.get("status") == "error" and processing_state.get("current_error"):
+            legacy_error = processing_state["current_error"]
+            failed_index = legacy_error["file_index"]
+            processing_state["statuses"][failed_index] = "failed"
+            processing_state["errors"][str(failed_index)] = legacy_error
+            processing_state["current_error"] = None
+            processing_state["current_index"] = failed_index + 1
+            processing_state["status"] = (
+                "complete" if processing_state["current_index"] >= total_files else "running"
+            )
+            st.session_state[PROCESSING_STATE_KEY] = processing_state
+            st.rerun()
+        scanned_files = sum(
+            status not in {"pending", "processing"}
+            for status in processing_state["statuses"]
+        )
+        progress_value = scanned_files / total_files if total_files else 0
+
+        st.markdown('<div class="scan-panel">', unsafe_allow_html=True)
+        if processing_state["status"] in {"running", "error", "service_error", "cancelled"}:
+            heading = (
+                "Processing Invoices..."
+                if processing_state["status"] == "running"
+                else "Processing Paused"
+            )
+            st.markdown(f'<h2 class="scan-heading">{heading}</h2>', unsafe_allow_html=True)
+            st.markdown(
+                '<p class="scan-subtitle">Scanning and extracting each Bisleri bill individually</p>',
+                unsafe_allow_html=True,
+            )
+            eta_text = estimated_time_remaining_text(
+                processing_state,
+                total_files - scanned_files,
+            )
             st.markdown(
                 f"""
-                <div class="duplicate-card">
-                    <strong>{duplicate_count} duplicate invoice{'s' if duplicate_count != 1 else ''} detected</strong><br>
-                    Choose whether to include them in the spreadsheets or use unique invoices only.
+                <div class="progress-summary">
+                    <span>{scanned_files} of {total_files} bills processed</span>
+                    <span class="eta-pill"><span class="eta-clock">◷</span>Estimated time remaining: {eta_text}</span>
+                    <span class="progress-percent">{round(progress_value * 100)}%</span>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            with st.expander(f"Review Duplicates ({duplicate_count})"):
-                st.dataframe(
-                    pd.DataFrame(
-                        [
-                            {
-                                "File": duplicate.get("filename", ""),
-                                "Invoice Number": duplicate["record"].get("Invoice No.", ""),
-                                "Customer": duplicate["record"].get("Customer Name", ""),
-                                "Previously Processed": duplicate["previous"].get(
-                                    "processed_timestamp", ""
-                                ),
-                            }
-                            for duplicate in processing_state["duplicates"]
-                        ]
-                    ),
-                    use_container_width=True,
-                    hide_index=True,
+            st.progress(progress_value)
+
+        if processing_state["status"] == "running":
+            current_index = processing_state["current_index"]
+            if current_index < total_files:
+                active_indexes = [
+                    index for index, status in enumerate(processing_state["statuses"])
+                    if status == "pending"
+                ][:INVOICE_SCAN_WORKERS]
+                safe_current_filenames = "<br>".join(
+                    html.escape(str(uploaded_files[index].name or "Invoice"))
+                    for index in active_indexes
                 )
-            include_column, unique_column = st.columns(2)
-            if include_column.button(
-                "Include Duplicates",
+                active_label = (
+                    f"bills {active_indexes[0] + 1}–{active_indexes[-1] + 1}"
+                    if len(active_indexes) > 1
+                    else f"bill {active_indexes[0] + 1}"
+                )
+                st.markdown(
+                    f"""
+                    <div class="current-file-card">
+                        <strong>Currently scanning {active_label} of {total_files}</strong><br>
+                        {safe_current_filenames}
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "Stop After Current Bill",
+                    key=f"cancel_processing_{current_index}",
+                ):
+                    processing_state["status"] = "cancelled"
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.rerun()
+
+                processing_state = process_invoice_window(uploaded_files, processing_state)
+                st.session_state[PROCESSING_STATE_KEY] = processing_state
+                st.rerun()
+
+        elif processing_state["status"] == "service_error":
+            st.error(
+                "Invoice scanning is temporarily unavailable because the configured "
+                "Gemini API project has depleted its prepaid credits. No bills were "
+                "skipped. Restore the Gemini balance or replace GOOGLE_API_KEY in "
+                "Streamlit secrets, reboot the app, and then retry this batch."
+            )
+            if st.button(
+                "Retry Batch",
                 type="primary",
                 use_container_width=True,
-                key="include_all_duplicates",
+                key="retry_after_gemini_billing_error",
             ):
-                processing_state = include_duplicate_records(processing_state)
-                publish_processing_results(processing_state)
+                processing_state["current_error"] = None
+                processing_state["status"] = "running"
                 st.session_state[PROCESSING_STATE_KEY] = processing_state
                 st.rerun()
-            if unique_column.button(
-                "Skip All Duplicates",
-                use_container_width=True,
-                key="skip_all_duplicates",
-            ):
-                processing_state["duplicate_decision"] = "skip"
-                publish_processing_results(processing_state)
-                st.session_state[PROCESSING_STATE_KEY] = processing_state
-                st.rerun()
-        else:
-            if processing_state["duplicate_decision"] is None:
-                processing_state["duplicate_decision"] = "none"
-            if not processing_state.get("results_published"):
-                publish_processing_results(processing_state)
-                st.session_state[PROCESSING_STATE_KEY] = processing_state
 
-            create_column, view_column = st.columns([1.5, 1])
-            if create_column.button(
-                "Create Excel Spreadsheets",
+        elif processing_state["status"] == "error":
+            error = processing_state["current_error"]
+            safe_error_filename = html.escape(str(error.get("filename") or "Invoice"))
+            safe_error_message = html.escape(
+                str(error.get("message") or "This invoice could not be read.")
+            )
+            st.markdown(
+                f"""
+                <div class="processing-error-card">
+                    <strong>Error at bill {error['file_index'] + 1} of {total_files}</strong><br>
+                    {safe_error_filename}<br>
+                    {safe_error_message}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if processing_state["records"]:
+                with st.expander(
+                    f"View {len(processing_state['records'])} invoices processed so far"
+                ):
+                    st.dataframe(
+                        pd.DataFrame(processing_state["records"], columns=RESULT_COLUMNS),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+            retry_column, skip_column = st.columns(2)
+            if retry_column.button(
+                f"Retry Bill {error['file_index'] + 1}",
                 type="primary",
                 use_container_width=True,
-                disabled=not processing_state["records"],
-                key="create_processing_spreadsheets",
+                key="retry_failed_invoice",
             ):
-                processing_state["show_results"] = True
-                st.session_state["show_processing_results"] = True
+                processing_state = retry_current_invoice(processing_state)
                 st.session_state[PROCESSING_STATE_KEY] = processing_state
                 st.rerun()
-            if view_column.button(
-                "View Processed Bills",
+            if skip_column.button(
+                "Skip This Bill",
                 use_container_width=True,
-                disabled=not processing_state["records"],
-                key="view_completed_bills",
+                key="skip_failed_invoice",
             ):
-                processing_state["show_results"] = True
-                st.session_state["show_processing_results"] = True
+                processing_state = skip_current_invoice(processing_state, total_files)
                 st.session_state[PROCESSING_STATE_KEY] = processing_state
                 st.rerun()
 
-    st.markdown("</div>", unsafe_allow_html=True)
+        elif processing_state["status"] == "cancelled":
+            st.info(
+                f"Scanning paused after {scanned_files} of {total_files} bills. "
+                "Your completed results are preserved."
+            )
+            if st.button(
+                "Resume Scanning",
+                type="primary",
+                use_container_width=True,
+                key="resume_invoice_processing",
+            ):
+                processing_state["status"] = "running"
+                st.session_state[PROCESSING_STATE_KEY] = processing_state
+                st.rerun()
 
-if (
-    st.session_state.get("show_processing_results", False)
-    and "bill_data" in st.session_state
-    and not st.session_state["bill_data"].empty
-):
-    st.subheader("Review & Edit Extracted Data")
+        elif processing_state["status"] == "complete":
+            duplicate_count = len(processing_state["duplicates"])
+            error_count = len(processing_state["errors"])
+            processed_count = sum(
+                status == "processed" for status in processing_state["statuses"]
+            )
+            completion_title = (
+                "All Bills Processed Successfully"
+                if error_count == 0
+                else "Processing Complete"
+            )
+            st.markdown(f'<h2 class="scan-heading">{completion_title}</h2>', unsafe_allow_html=True)
+            st.markdown(
+                f'<p class="scan-subtitle">All {total_files} uploaded bills have been reviewed.</p>',
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f"""
+                <div class="processing-stats">
+                    <div class="processing-stat"><span>Total Bills</span><strong>{total_files}</strong></div>
+                    <div class="processing-stat"><span>Processed</span><strong>{processed_count}</strong></div>
+                    <div class="processing-stat"><span>Duplicates</span><strong>{duplicate_count}</strong></div>
+                    <div class="processing-stat"><span>Failed</span><strong>{error_count}</strong></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
-    # Sessions can survive a Streamlit Cloud code redeploy. Refresh any table
-    # built under the previous tariff before it is shown or downloaded.
-    st.session_state["bill_data"] = apply_freight_rate_revision_to_dataframe(
-        st.session_state["bill_data"]
-    )
+            if error_count:
+                failed_files = [
+                    error.get("filename", "Invoice")
+                    for error in processing_state["errors"].values()
+                ]
+                st.warning(
+                    f"{error_count} invoice{'s' if error_count != 1 else ''} could not be read. "
+                    "The rest of the batch finished without interruption."
+                )
+                with st.expander(f"Review Failed Bills ({error_count})"):
+                    for failed_file in failed_files:
+                        st.write(f"• {failed_file}")
+                if st.button(
+                    "Retry Failed Bills",
+                    type="primary",
+                    use_container_width=True,
+                    key="retry_all_failed_invoices",
+                ):
+                    processing_state = retry_failed_invoices(processing_state)
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.session_state.pop("show_processing_results", None)
+                    st.rerun()
 
-    edited_df = st.data_editor(
-        st.session_state["bill_data"],
-        disabled=["Document ID"] if "Document ID" in st.session_state["bill_data"] else [],
-        num_rows="dynamic",
-        use_container_width=True,
-        hide_index=True,
-        key=(
-            "billing_review_"
-            + st.session_state.get(PROCESSING_STATE_KEY, {}).get(
-                "signature", "legacy"
-            )[:12]
-        ),
-    )
+            if duplicate_count and processing_state["duplicate_decision"] is None:
+                st.markdown(
+                    f"""
+                    <div class="duplicate-card">
+                        <strong>{duplicate_count} duplicate invoice{'s' if duplicate_count != 1 else ''} detected</strong><br>
+                        Choose whether to include them in the spreadsheets or use unique invoices only.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                with st.expander(f"Review Duplicates ({duplicate_count})"):
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "File": duplicate.get("filename", ""),
+                                    "Invoice Number": duplicate["record"].get("Invoice No.", ""),
+                                    "Customer": duplicate["record"].get("Customer Name", ""),
+                                    "Previously Processed": duplicate["previous"].get(
+                                        "processed_timestamp", ""
+                                    ),
+                                }
+                                for duplicate in processing_state["duplicates"]
+                            ]
+                        ),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                include_column, unique_column = st.columns(2)
+                if include_column.button(
+                    "Include Duplicates",
+                    type="primary",
+                    use_container_width=True,
+                    key="include_all_duplicates",
+                ):
+                    processing_state = include_duplicate_records(processing_state)
+                    publish_processing_results(processing_state)
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.rerun()
+                if unique_column.button(
+                    "Skip All Duplicates",
+                    use_container_width=True,
+                    key="skip_all_duplicates",
+                ):
+                    processing_state["duplicate_decision"] = "skip"
+                    publish_processing_results(processing_state)
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.rerun()
+            else:
+                if processing_state["duplicate_decision"] is None:
+                    processing_state["duplicate_decision"] = "none"
+                if not processing_state.get("results_published"):
+                    publish_processing_results(processing_state)
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
 
-    st.session_state["bill_data"] = edited_df
+                create_column, view_column = st.columns([1.5, 1])
+                if create_column.button(
+                    "Create Excel Spreadsheets",
+                    type="primary",
+                    use_container_width=True,
+                    disabled=not processing_state["records"],
+                    key="create_processing_spreadsheets",
+                ):
+                    processing_state["show_results"] = True
+                    st.session_state["show_processing_results"] = True
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.rerun()
+                if view_column.button(
+                    "View Processed Bills",
+                    use_container_width=True,
+                    disabled=not processing_state["records"],
+                    key="view_completed_bills",
+                ):
+                    processing_state["show_results"] = True
+                    st.session_state["show_processing_results"] = True
+                    st.session_state[PROCESSING_STATE_KEY] = processing_state
+                    st.rerun()
 
-    if "Document ID" in edited_df:
-        missing = edited_df["Document ID"].fillna("").astype(str).str.strip().eq("").sum()
-        if missing:
-            st.warning(f"{missing} invoice row(s) have no saved document reference. "
-                       "The spreadsheet remains usable; OneShot will flag these for attention. "
-                       "Keep the source files until the archive is confirmed.")
-        else:
-            st.caption("Invoice evidence saved. Keep the Document ID column unchanged when editing Excel.")
+        st.markdown("</div>", unsafe_allow_html=True)
 
-    missing_freight = pd.to_numeric(edited_df["Freight Charge"], errors="coerce").isna()
-    if missing_freight.any():
-        st.warning(
-            f"{int(missing_freight.sum())} invoice(s) have no freight rate. "
-            "Check invoice Date, Customer Code, From, and the customer/rate master before billing. "
-            "Unmatched customers retain the extracted address; statement totals "
-            "exclude missing charges."
+    if (
+        st.session_state.get("show_processing_results", False)
+        and "bill_data" in st.session_state
+        and not st.session_state["bill_data"].empty
+    ):
+        st.subheader("Review & Edit Extracted Data")
+
+        # Sessions can survive a Streamlit Cloud code redeploy. Refresh any table
+        # built under the previous tariff before it is shown or downloaded.
+        st.session_state["bill_data"] = apply_freight_rate_revision_to_dataframe(
+            st.session_state["bill_data"]
         )
 
-    st.download_button(
-        label="Download Excel",
-        data=build_excel_workbook(edited_df),
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        file_name=excel_export_filename(),
-    )
-
-    st.subheader("Billing Statement")
-    billing_statement = build_billing_statement(edited_df)
-    if billing_statement.empty:
-        st.caption("No invoice entries are available for the billing statement.")
-    else:
-        st.dataframe(
-            billing_statement[SUMMARY_COLUMNS],
+        edited_df = st.data_editor(
+            st.session_state["bill_data"],
+            disabled=["Document ID"] if "Document ID" in st.session_state["bill_data"] else [],
+            num_rows="dynamic",
             use_container_width=True,
             hide_index=True,
-            height=360,
+            key=(
+                "billing_review_"
+                + st.session_state.get(PROCESSING_STATE_KEY, {}).get(
+                    "signature", "legacy"
+                )[:12]
+            ),
         )
-        statement_month_count = billing_statement["_bill_month"].nunique(
-            dropna=False
-        )
-        if statement_month_count > 1:
-            st.caption(
-                f"The downloaded statement contains all {len(billing_statement)} "
-                f"invoices across {statement_month_count} monthly tabs and opens on "
-                "the tab with the most invoices."
+
+
+        st.caption("Your invoice images remain temporary until you export this batch. Keep the Document ID column unchanged in Excel.")
+
+        missing_freight = pd.to_numeric(edited_df["Freight Charge"], errors="coerce").isna()
+        if missing_freight.any():
+            st.warning(
+                f"{int(missing_freight.sum())} invoice(s) have no freight rate. "
+                "Check invoice Date, Customer Code, From, and the customer/rate master before billing. "
+                "Unmatched customers retain the extracted address; statement totals "
+                "exclude missing charges."
             )
-        st.download_button(
-            label="Download Billing Statement",
-            data=build_billing_statement_workbook(billing_statement),
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            file_name=billing_statement_filename(billing_statement),
-        )
+
+        active_state = st.session_state.get(PROCESSING_STATE_KEY, {})
+        # Do not allow a stale editor to archive another upload selection.
+        current_set_matches = bool(selection_matches and active_state.get("batch_id"))
+        fingerprint = snapshot_id(active_state.get("batch_id", ""), edited_df)
+        prepared = st.session_state.get("prepared_export", {})
+        ready = prepared.get("fingerprint") == fingerprint
+        if not ready:
+            if st.button("Export Batch", type="primary", use_container_width=True,
+                         disabled=not current_set_matches, key="archive_export_batch"):
+                try:
+                    with st.spinner("Saving only the invoices included in this export…"):
+                        data, session = export_batch(configured_client(), uploaded_files, active_state, edited_df)
+                    st.session_state["prepared_export"] = {
+                        "fingerprint": fingerprint, "data": data, "session": session,
+                        "filename": excel_export_filename(),
+                    }
+                    st.rerun()
+                except (ArchiveError, ValueError, TypeError, KeyError, OSError):
+                    st.error("Could not complete the private archive. Your current results are preserved. Retry Export Batch before downloading, and keep your original files.")
+            if not current_set_matches:
+                st.warning("This upload selection changed or predates the archive update. Start a new scan before exporting.")
+            # Explicit contingency preserves the original spreadsheet workflow if
+            # the archive is unavailable; never present unsaved references as valid.
+            if st.checkbox("Download without saved invoice evidence", key="unarchived_export_option"):
+                fallback = edited_df.copy()
+                fallback["Document ID"] = ""
+                st.warning("OneShot will flag these invoices for attention. This download will not enter Processed Bills. Keep the original invoices.")
+                st.download_button("Download Excel (without evidence)", build_excel_workbook(fallback),
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    file_name=excel_export_filename(), key="fallback_excel")
+        else:
+            st.success(f"Exported session saved • {prepared['session']['invoice_count']} invoice(s).")
+            missing_evidence = sum(not row["document_id"] for row in prepared["session"]["invoices"])
+            if missing_evidence:
+                st.warning(f"{missing_evidence} row(s) have no source invoice. OneShot will flag these for attention.")
+            st.download_button(
+                label="Download Excel",
+                data=prepared["data"],
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                file_name=prepared["filename"],
+                type="primary", key="download_archived_excel",
+            )
+
+        st.subheader("Billing Statement")
+        billing_statement = build_billing_statement(edited_df)
+        if billing_statement.empty:
+            st.caption("No invoice entries are available for the billing statement.")
+        else:
+            st.dataframe(
+                billing_statement[SUMMARY_COLUMNS],
+                use_container_width=True,
+                hide_index=True,
+                height=360,
+            )
+            statement_month_count = billing_statement["_bill_month"].nunique(
+                dropna=False
+            )
+            if statement_month_count > 1:
+                st.caption(
+                    f"The downloaded statement contains all {len(billing_statement)} "
+                    f"invoices across {statement_month_count} monthly tabs and opens on "
+                    "the tab with the most invoices."
+                )
+            st.download_button(
+                label="Download Billing Statement",
+                data=build_billing_statement_workbook(billing_statement),
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                file_name=billing_statement_filename(billing_statement),
+                disabled=not ready and not st.session_state.get("unarchived_export_option", False),
+            )
+
+with history_tab:
+    render_processed_batches(configured_client)

@@ -3,17 +3,14 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hashlib
-import hmac
 import json
-import os
 import re
-from threading import Lock
-import time
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 import streamlit as st
-from invoice_archive import ArchiveError, REFERENCE, sha, TABLE
+from invoice_archive import ArchiveError, REFERENCE, TABLE
+from killbill_auth import is_authenticated
 from excel_export import build_excel_workbook
 
 SESSIONS_TABLE = "killbill_export_sessions"
@@ -131,65 +128,11 @@ def format_timestamp(value):
         return "Exported time unavailable"
 
 
-@st.cache_resource
-def _login_limit():
-    return {"lock": Lock(), "attempts": []}
-
-
-def _check_code(candidate, expected):
-    if not expected or len(expected) < 16:
-        return False
-    limit = _login_limit()
-    now = time.monotonic()
-    with limit["lock"]:
-        limit["attempts"][:] = [t for t in limit["attempts"] if now - t < 600]
-        if len(limit["attempts"]) >= 8:
-            return False
-        if hmac.compare_digest(sha(candidate.encode()), sha(expected.encode())):
-            return True
-        limit["attempts"].append(now)
-        return False
-
-
-def _history_code():
-    # No permissive default; history is locked if the administrator has not
-    # supplied a distinct, high-entropy code in server-only Streamlit secrets.
-    return os.environ.get("PROCESSED_BILLS_ACCESS_CODE", "")
-
-
-def _history_authorized(expected):
-    return bool(len(expected) >= 16 and st.session_state.get("history_auth_digest") == sha(expected.encode())
-                and time.monotonic() < st.session_state.get("history_auth_until", 0))
-
-
-def _clear_history():
-    for key in ("history_auth_digest", "history_auth_until", "history_sessions",
-                "history_selected", "history_documents", "history_page", "history_preview"):
-        st.session_state.pop(key, None)
-
-
 def render_processed_batches(client_factory):
+    if not is_authenticated():
+        return
     st.subheader("Processed Bills")
     st.caption("Only exported invoice batches appear here, newest first.")
-    secret = _history_code()
-    if not _history_authorized(secret):
-        _clear_history()
-        if len(secret) < 16:
-            st.info("This private history is locked until an administrator configures access.")
-            return
-        with st.form("processed_bills_sign_in", clear_on_submit=True):
-            code = st.text_input("History access code", type="password")
-            submitted = st.form_submit_button("Unlock Processed Bills", type="primary")
-        if submitted:
-            if _check_code(code, secret):
-                st.session_state["history_auth_digest"] = sha(secret.encode())
-                st.session_state["history_auth_until"] = time.monotonic() + 8 * 3600
-                st.rerun()
-            st.error("Unable to unlock history. Check your code or try again later.")
-        return
-    if st.button("Lock history", key="lock_history"):
-        _clear_history()
-        st.rerun()
     try:
         client = client_factory()
         if not client:

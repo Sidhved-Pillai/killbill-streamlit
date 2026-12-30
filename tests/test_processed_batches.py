@@ -103,9 +103,8 @@ def test_failed_archive_does_not_publish_history_or_return_workbook():
     fake.fail=False
     assert export_batch(fake.client,files,state,pd.DataFrame(rows))[1]["invoice_count"]==3
 
-def test_history_locked_without_secret(monkeypatch):
+def test_history_does_not_query_before_member_login():
     from streamlit.testing.v1 import AppTest
-    monkeypatch.delenv("PROCESSED_BILLS_ACCESS_CODE", raising=False)
     app = AppTest.from_string("""
 from processed_batches import render_processed_batches
 def forbidden():
@@ -113,16 +112,20 @@ def forbidden():
 render_processed_batches(forbidden)
 """).run()
     assert not app.exception
-    assert any("locked" in x.value for x in app.info)
+    assert not app.dataframe
+    assert not app.button
 
 
-def test_history_code_unlock_list_and_view(monkeypatch):
+def test_authenticated_history_list_and_view_without_second_code():
     from streamlit.testing.v1 import AppTest
-    monkeypatch.setenv("PROCESSED_BILLS_ACCESS_CODE","synthetic-test-code-12345")
     app = AppTest.from_string("""
 from processed_batches import render_processed_batches
+from killbill_auth import AUTH_MEMBER, AUTH_UNTIL
+import streamlit as st
+import time
 import json
-from urllib.parse import urlsplit, parse_qs
+st.session_state[AUTH_MEMBER] = "Vijay"
+st.session_state[AUTH_UNTIL] = time.monotonic() + 3600
 session = {"session_id":"a"*64,"exported_at":"2026-12-30T09:30:00Z","invoice_count":20,
 "invoices":[{"document_id":"","invoice_number":str(i),"invoice_date":"30-Dec-26","vehicle_number":"TEST"} for i in range(20)]}
 class Client:
@@ -133,16 +136,8 @@ class Client:
 render_processed_batches(lambda: Client())
 """).run()
     assert not app.exception
-    app.text_input[0].set_value("wrong").run()
-    app.button[0].click().run()
-    assert any("Unable to unlock" in x.value for x in app.error)
-    app.text_input[0].set_value("synthetic-test-code-12345")
-    app.button[0].click().run()
-    assert not app.exception
+    assert not app.text_input
     assert any("20 invoice(s)" in x.value for x in app.caption)
     app.button(key="view_session_"+"a"*64).click().run()
     assert not app.exception
     assert len(app.dataframe[0].value)==20
-    app.button(key="lock_history").click().run()
-    assert not app.exception
-    assert not app.dataframe

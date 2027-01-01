@@ -79,7 +79,8 @@ def test_export_rejects_bad_lengths_before_any_archive_write_and_retains_documen
     assert fake.docs[ref]["ocr_invoice_number"] == "TON123"
 
 
-def test_streamlit_review_displays_invalid_value_and_blocks_export_until_corrected():
+def test_streamlit_review_displays_invalid_value_and_blocks_export_until_corrected(monkeypatch):
+    monkeypatch.setenv("KILLBILL_MAINTENANCE_MODE", "0")
     from streamlit.testing.v1 import AppTest
     # Seed synthetic completed scan state. Use the actual app entrypoint and
     # its review/export UI, but do not call either Gemini or the real archive.

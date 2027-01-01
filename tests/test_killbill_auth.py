@@ -1,3 +1,4 @@
+from pathlib import Path
 import hashlib
 import pytest
 from invoice_archive import ArchiveError
@@ -18,15 +19,17 @@ def test_only_two_members():
     with pytest.raises(ArchiveError):
         identify_member("333333", [*rows, {"member":"Other"}])
 
-def test_app_starts_with_only_login_and_no_customer_data():
+def test_app_starts_with_only_login_and_no_customer_data(monkeypatch):
+    monkeypatch.setenv("KILLBILL_MAINTENANCE_MODE", "0")
     from streamlit.testing.v1 import AppTest
-    app = AppTest.from_file("app.py",default_timeout=20).run()
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / "app.py", default_timeout=20).run()
     assert not app.exception
     assert not app.tabs
     assert not app.get("file_uploader")
     assert [b.label for b in app.button]==["Continue"]
 
-def test_sign_in_logout_and_no_history_passphrase(tmp_path):
+def test_sign_in_logout_and_no_history_passphrase(tmp_path, monkeypatch):
+    monkeypatch.setenv("KILLBILL_MAINTENANCE_MODE", "0")
     from streamlit.testing.v1 import AppTest
     shim = '''
 import runpy

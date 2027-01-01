@@ -16,6 +16,12 @@ def wake(page, timeout=300):
     while time.monotonic() < deadline:
         for frame in page.frames:
             try:
+                if frame.get_by_role("heading", name="Temporarily Disabled", exact=True).is_visible():
+                    print("::notice::KillBill maintenance screen is ready.", flush=True)
+                    return
+                if frame.get_by_label("Enter the member access code to continue", exact=True).is_visible():
+                    print("KillBill member login is ready.", flush=True)
+                    return
                 if frame.get_by_test_id("stFileUploader").is_visible():
                     print("KillBill bill uploader is ready.", flush=True)
                     return
@@ -28,7 +34,7 @@ def wake(page, timeout=300):
                 # Streamlit can replace its frames while the app starts.
                 continue
         page.wait_for_timeout(3_000)
-    raise RuntimeError(f"KillBill bill uploader did not load (wake requested: {wake_requested}).")
+    raise RuntimeError(f"KillBill did not display a ready screen (wake requested: {wake_requested}).")
 
 
 if __name__ == "__main__":

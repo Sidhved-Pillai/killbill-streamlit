@@ -29,6 +29,7 @@ from processed_batches import export_batch, snapshot_id, render_processed_batche
 from killbill_auth import require_login, end_session
 from killbill_navigation import MOBILE_LOGIN_CSS, render_workspace_navigation
 from killbill_install import register_installer
+from killbill_maintenance import render_maintenance
 
 # Streamlit Cloud can hot-reload this entrypoint while retaining the previous
 # local module in the worker. Refresh it before importing newly added APIs.
@@ -1407,6 +1408,12 @@ st.set_page_config(
 )
 
 register_installer()
+
+# Set KILLBILL_MAINTENANCE_MODE=0 to reopen the workspace.
+if os.getenv("KILLBILL_MAINTENANCE_MODE", "1") != "0":
+    render_maintenance()
+    st.stop()
+
 st.markdown(MOBILE_LOGIN_CSS, unsafe_allow_html=True)
 member = require_login()
 st.markdown(PREMIUM_CSS, unsafe_allow_html=True)
